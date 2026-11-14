@@ -20,12 +20,9 @@ demo:
       ./target/release/fake-phone & \
       sleep 0.5; ./target/release/iphone-mic --tcp 127.0.0.1:50505
 
-# Record from the phone to a WAV file. Targets the node *name*: PipeWire
-# doesn't match the description "iPhone Mic" and would silently fall back to
-# the default input.
+# Record from the phone to a WAV file and report its level and any stalls.
 record file="iphone-mic.wav" seconds="10":
-    timeout {{seconds}} pw-record --target iphone_mic --channels 1 {{quote(file)}} || [ $? = 124 ]
-    @echo "recorded {{file}}; play it with: pw-play {{file}}"
+    python3 tools/record.py {{quote(file)}} {{seconds}}
 
 # Extract iPhoneOS.sdk from a downloaded Xcode .xip into _sdk/.
 sdk xip:

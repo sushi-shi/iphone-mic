@@ -150,6 +150,7 @@ week. Renewing iPhoneMic reuses its app ID, so it doesn't count against the 10.
 | App won't open, or says "Untrusted Developer" | It expired (renew it) or isn't trusted (step 6.2). |
 | Level in the app doesn't react to your voice | Check Voice Memos works, so the mic itself is fine, then reinstall the app. |
 | Recording is only background hiss | You may be recording from the wrong device. `pw-record --target "iPhone Mic"` does **not** match, because PipeWire wants the node *name*, and it silently falls back to your default input. Use `--target iphone_mic`, or `just record`. |
+| Cut-outs or jumps in a recording made with `pw-record file.wav` | That's `pw-record` itself: it writes the file on its realtime thread and sometimes drops whole buffers. Use `just record`, which reads through a pipe and reports any stalls. |
 | Cut-outs or jumps in the audio | Check `journalctl --user -u iphone-mic -n 20`. "underrun" means audio arrived late; raise `services.iphone-mic.latencyMs` (default 40). "resync" in the middle of a stream means backlog was skipped. One resync when a recording *starts* is normal, because stale audio is discarded. |
 | `just install` says "Device ID N not found" | Nothing is listening on usbmuxd, or the phone isn't plugged in. Check `python3 tools/usbmux-id.py`. |
 
