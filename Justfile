@@ -43,6 +43,8 @@ ipa:
 # skips plumesign's device prompt.
 install device=`python3 tools/usbmux-id.py`: ipa
     plumesign sign -p _build/iPhoneMic.ipa --apple-id --register-and-install --udid {{device}}
+    @# Tell the NixOS renew timer (services.iphone-mic.renew) the clock restarted.
+    @mkdir -p "${XDG_STATE_HOME:-$HOME/.local/state}/iphone-mic" && touch "${XDG_STATE_HOME:-$HOME/.local/state}/iphone-mic/renewed"
 
 # Follow the app's logs on the phone.
 logs:
