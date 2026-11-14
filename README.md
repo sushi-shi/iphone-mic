@@ -42,6 +42,7 @@ just check      # tests + clippy (daemon, and the iOS app type-checked)
 just demo       # fake phone + daemon; record from "iPhone Mic" to hear a 440 Hz tone
 # Wi-Fi path: fake-phone --mdns "Test iPhone"  +  iphone-mic --wifi
 just run        # the real thing, waiting for a USB-attached phone
+just record     # 10 s from the phone into iphone-mic.wav
 ```
 
 System config (in your NixOS flake):

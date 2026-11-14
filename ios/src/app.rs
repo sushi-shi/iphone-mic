@@ -315,7 +315,12 @@ impl AppDelegate {
         let mut lines = Vec::new();
         match (&*ivars.running.borrow(), &*ivars.last_error.borrow()) {
             (_, Some(e)) => lines.push(format!("Error: {e}")),
-            (Some(r), None) => lines.push(format!("Microphone on, {} Hz", r.sample_rate)),
+            (Some(r), None) => {
+                lines.push(format!("Microphone on, {} Hz", r.sample_rate));
+                if let Some(db) = r.take_peak_db() {
+                    lines.push(format!("Level: {db:.0} dBFS"));
+                }
+            }
             (None, None) => lines.push("Waiting for microphone permission…".into()),
         }
         match mode {
