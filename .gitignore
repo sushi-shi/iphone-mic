@@ -1,0 +1,5 @@
+/target
+/result
+/_build
+/_sdk
+*.ipa

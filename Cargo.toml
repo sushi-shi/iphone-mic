@@ -1,0 +1,16 @@
+[workspace]
+resolver = "2"
+members = ["crates/protocol", "daemon", "ios"]
+# The iOS app only builds for aarch64-apple-ios; plain `cargo build` skips it.
+default-members = ["crates/protocol", "daemon"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+iphone-mic-protocol = { path = "crates/protocol" }
+
+[profile.release]
+lto = "thin"

@@ -1,0 +1,21 @@
+[package]
+name = "iphone-mic-ios"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "iPhoneMic"
+path = "src/main.rs"
+
+[target.'cfg(target_os = "ios")'.dependencies]
+iphone-mic-protocol.workspace = true
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-core-foundation = "0.3"
+objc2-avf-audio = "0.3"
+objc2-core-audio-types = "0.3"
+objc2-ui-kit = "0.3"
+rtrb = "0.4"
+libc = "0.2"

@@ -1,0 +1,4 @@
+# Leaves an LC_CODE_SIGNATURE slot for the sideloader to replace with a real
+# signature. Linker and SDK come from the dev shell (flake.nix).
+[target.aarch64-apple-ios]
+rustflags = ["-C", "link-arg=-adhoc_codesign"]

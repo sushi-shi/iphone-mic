@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleExecutable</key>
+	<string>iPhoneMic</string>
+	<!-- plumesign rewrites this to one under your team; see `just install`. -->
+	<key>CFBundleIdentifier</key>
+	<string>@BUNDLE_ID@</string>
+	<key>CFBundleName</key>
+	<string>iPhoneMic</string>
+	<key>CFBundleDisplayName</key>
+	<string>iPhone Mic</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>@VERSION@</string>
+	<key>CFBundleVersion</key>
+	<string>@VERSION@</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleSupportedPlatforms</key>
+	<array>
+		<string>iPhoneOS</string>
+	</array>
+	<key>DTPlatformName</key>
+	<string>iphoneos</string>
+	<key>LSRequiresIPhoneOS</key>
+	<true/>
+	<!-- Keep in sync with IPHONEOS_DEPLOYMENT_TARGET in flake.nix. -->
+	<key>MinimumOSVersion</key>
+	<string>15.0</string>
+	<key>UIDeviceFamily</key>
+	<array>
+		<integer>1</integer>
+	</array>
+	<key>UIRequiredDeviceCapabilities</key>
+	<array>
+		<string>arm64</string>
+	</array>
+	<!-- Empty dict = plain launch screen; without it iOS letterboxes the app to 320x480. -->
+	<key>UILaunchScreen</key>
+	<dict/>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+	</array>
+	<!-- Keep capturing with the screen locked. -->
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>iPhone Mic sends the microphone to your computer.</string>
+	<!-- Wi-Fi mode (iOS 14+ local network privacy): the prompt text, and the
+	     Bonjour type the app advertises. -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>With "Allow Wi-Fi" on, your computer can find this phone and receive the microphone over the local network.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_iphonemic._tcp</string>
+	</array>
+</dict>
+</plist>

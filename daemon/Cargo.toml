@@ -1,0 +1,25 @@
+[package]
+name = "iphone-mic-daemon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "iphone-mic"
+path = "src/main.rs"
+
+[[bin]]
+name = "fake-phone"
+path = "src/bin/fake-phone.rs"
+
+[dependencies]
+iphone-mic-protocol.workspace = true
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+log = "0.4"
+mdns-sd = "0.21"
+env_logger = "0.11"
+pipewire = { version = "0.10", features = ["v0_3_49"] }
+plist = "1"
+rtrb = "0.4"
+serde = { version = "1", features = ["derive"] }
