@@ -9,7 +9,33 @@
 //! Nothing in [`Resampler::fill`] allocates or locks.
 
 use rtrb::Consumer;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Receiver;
+use std::sync::Arc;
+
+/// Glitch counters, bumped on the realtime thread and read (and reset) by
+/// whoever logs them; atomics because the realtime side must not lock.
+#[derive(Default)]
+pub struct Stats {
+    /// Ran dry while playing: the rest of that quantum went silent.
+    pub underruns: AtomicU64,
+    /// Backlog grew past [`RESYNC_FACTOR`] targets and was thrown away: an
+    /// audible jump. Expected once when recording starts after an idle spell.
+    pub resyncs: AtomicU64,
+    /// Input samples discarded by those resyncs.
+    pub skipped: AtomicU64,
+}
+
+impl Stats {
+    /// (underruns, resyncs, skipped samples) since the previous call.
+    pub fn take(&self) -> (u64, u64, u64) {
+        (
+            self.underruns.swap(0, Ordering::Relaxed),
+            self.resyncs.swap(0, Ordering::Relaxed),
+            self.skipped.swap(0, Ordering::Relaxed),
+        )
+    }
+}
 
 /// A new phone connection: a fresh ring, the sample rate it carries, and how
 /// much cushion to keep (Wi-Fi needs more than USB).
@@ -47,10 +73,11 @@ pub struct Resampler {
     hist: [f32; 4],
     frac: f64,
     fill_avg: f64,
+    stats: Arc<Stats>,
 }
 
 impl Resampler {
-    pub fn new(sessions: Receiver<Session>, out_rate: u32) -> Self {
+    pub fn new(sessions: Receiver<Session>, out_rate: u32, stats: Arc<Stats>) -> Self {
         Self {
             sessions,
             session: None,
@@ -61,6 +88,7 @@ impl Resampler {
             hist: [0.0; 4],
             frac: 0.0,
             fill_avg: 0.0,
+            stats,
         }
     }
 
@@ -107,6 +135,8 @@ impl Resampler {
         if fill > self.target * RESYNC_FACTOR {
             skip(rx, fill - self.target);
             self.fill_avg = self.target as f64;
+            self.stats.resyncs.fetch_add(1, Ordering::Relaxed);
+            self.stats.skipped.fetch_add((fill - self.target) as u64, Ordering::Relaxed);
         }
 
         let fill = rx.slots() as f64;
@@ -125,6 +155,7 @@ impl Resampler {
                     Err(_) => {
                         // Underrun: go quiet and rebuild the cushion.
                         out[i + 1..].fill(0.0);
+                        self.stats.underruns.fetch_add(1, Ordering::Relaxed);
                         self.state = State::Prebuffering;
                         self.frac = 0.0;
                         return;
@@ -158,7 +189,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let (prod, cons) = RingBuffer::new(cap);
         tx.send(Session { rx: cons, in_rate, target_ms: 40 }).unwrap();
-        (Resampler::new(rx, 48_000), prod)
+        (Resampler::new(rx, 48_000, Arc::default()), prod)
     }
 
     #[test]
@@ -186,6 +217,7 @@ mod tests {
         r.fill(&mut out);
         assert_eq!(r.state(), State::Prebuffering);
         assert_eq!(*out.last().unwrap(), 0.0);
+        assert_eq!(r.stats.take(), (1, 0, 0));
     }
 
     #[test]
@@ -198,6 +230,7 @@ mod tests {
         r.fill(&mut out);
         let left = r.session.as_ref().unwrap().rx.slots();
         assert!(left <= 1920 && left > 1700, "left {left}");
+        assert_eq!(r.stats.take(), (0, 1, 20_000 - 1920));
     }
 
     #[test]
@@ -249,7 +282,7 @@ mod tests {
         let (mut tx, cons) = RingBuffer::new(200_000);
         tx_s.send(Session { rx: cons, in_rate: 44_100, target_ms: 1000 }).unwrap();
         // A 1 s target keeps two seconds of backlog under the resync threshold.
-        let mut r = Resampler::new(rx_s, 48_000);
+        let mut r = Resampler::new(rx_s, 48_000, Arc::default());
         for n in 0..88_200 {
             tx.push((2.0 * std::f32::consts::PI * 1000.0 * n as f32 / 44_100.0).sin()).unwrap();
         }

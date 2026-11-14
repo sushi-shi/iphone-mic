@@ -13,7 +13,8 @@ use iphone_mic_protocol::{StreamHeader, BYTES_PER_SAMPLE, DEFAULT_PORT, HEADER_L
 use std::io::Read;
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::mpsc::Sender;
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// The phone sends continuously, so this much silence means the link is dead
 /// (e.g. the phone walked out of Wi-Fi range without closing the socket).
@@ -67,7 +68,8 @@ fn main() -> Result<()> {
     let args = Args::parse();
 
     let (sessions_tx, sessions_rx) = std::sync::mpsc::channel();
-    let resampler = jitter::Resampler::new(sessions_rx, output::RATE);
+    let stats = Arc::new(jitter::Stats::default());
+    let resampler = jitter::Resampler::new(sessions_rx, output::RATE, stats.clone());
 
     let sources = Sources {
         discovery: if args.wifi { Some(discovery::Discovery::start()?) } else { None },
@@ -79,7 +81,7 @@ fn main() -> Result<()> {
     };
     std::thread::Builder::new()
         .name("network".into())
-        .spawn(move || network_loop(sources, sessions_tx))?;
+        .spawn(move || network_loop(sources, sessions_tx, stats))?;
 
     output::run(
         &output::Config { node_name: args.node_name, description: args.description },
@@ -88,10 +90,10 @@ fn main() -> Result<()> {
 }
 
 /// Forever: find the phone, stream from it until the connection drops, retry.
-fn network_loop(sources: Sources, sessions: Sender<jitter::Session>) {
+fn network_loop(sources: Sources, sessions: Sender<jitter::Session>, stats: Arc<jitter::Stats>) {
     let mut last_error = String::new();
     loop {
-        let result = connect(&sources).and_then(|link| receive(link, &sessions));
+        let result = connect(&sources).and_then(|link| receive(link, &sessions, &stats));
         match result {
             Ok(()) => last_error.clear(),
             Err(e) => {
@@ -157,7 +159,7 @@ fn connect(src: &Sources) -> Result<Link> {
     bail!("waiting for an iPhone on USB ({usb_error:#}) or Wi-Fi (none found)")
 }
 
-fn receive(link: Link, sessions: &Sender<jitter::Session>) -> Result<()> {
+fn receive(link: Link, sessions: &Sender<jitter::Session>, stats: &jitter::Stats) -> Result<()> {
     let Link { name, mut stream, latency_ms } = link;
     let name = name.as_str();
     let mut header = [0u8; HEADER_LEN];
@@ -176,7 +178,12 @@ fn receive(link: Link, sessions: &Sender<jitter::Session>) -> Result<()> {
     let mut buf = vec![0u8; 4096 * frame_bytes];
     let mut pending = 0; // bytes of a partial frame carried over between reads
     let mut dropped = 0usize;
+    let mut last_report = Instant::now();
     loop {
+        if last_report.elapsed() >= Duration::from_secs(1) {
+            last_report = Instant::now();
+            report_glitches(name, stats, header.sample_rate);
+        }
         let n = stream
             .read(&mut buf[pending..])
             .with_context(|| format!("{name}: connection lost"))?;
@@ -205,5 +212,17 @@ fn receive(link: Link, sessions: &Sender<jitter::Session>) -> Result<()> {
             log::debug!("{name}: source idle, discarded {dropped} samples");
             dropped = 0;
         }
+    }
+}
+
+/// Logs what the realtime side ran into since the last call, if anything.
+fn report_glitches(name: &str, stats: &jitter::Stats, rate: u32) {
+    let (underruns, resyncs, skipped) = stats.take();
+    if underruns > 0 {
+        log::warn!("{name}: {underruns} underrun(s): audio arrived late, gaps of silence");
+    }
+    if resyncs > 0 {
+        let ms = skipped * 1000 / rate.max(1) as u64;
+        log::warn!("{name}: {resyncs} resync(s): skipped {ms} ms of backlog (a jump in the audio)");
     }
 }
