@@ -22,7 +22,7 @@ In your NixOS flake:
 
 ```nix
 inputs.iphone-mic = {
-  url = "git+file:///home/sheep/Projects/iphone-mic";
+  url = "github:sushi-shi/iphone-mic";
   inputs.nixpkgs.follows = "nixpkgs";
 };
 # ...in the system's modules:
@@ -134,7 +134,7 @@ The daemon reconnects by itself when you replug the cable or reopen the app.
 | After a phone reset, or "Trust" was removed | The pairing is gone. | Repeat step 4. |
 | After an iOS update turns Developer Mode off | Sideloaded apps won't open. | Repeat step 6.1. |
 | After changing the app's code | | `nix develop -c just install` |
-| After changing the daemon's code | | Commit here, then in your system flake run `nix flake update iphone-mic` and rebuild. |
+| After changing the daemon's code | | Push here, then in your system flake run `nix flake update iphone-mic` and rebuild. |
 | Updating plumesign | | Change `version` and both hashes in `nix/plumesign.nix`. |
 
 Free Apple ID limits: at most 3 sideloaded apps at a time and 10 new app IDs a
