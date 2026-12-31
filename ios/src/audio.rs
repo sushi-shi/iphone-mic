@@ -21,16 +21,19 @@ pub enum Mode {
     Usb,
     Jack,
     Bluetooth,
+    /// No microphone, e.g. on a phone that is only the camera.
+    Off,
 }
 
 impl Mode {
-    pub const ALL: [Mode; 3] = [Mode::Usb, Mode::Jack, Mode::Bluetooth];
+    pub const ALL: [Mode; 4] = [Mode::Usb, Mode::Jack, Mode::Bluetooth, Mode::Off];
 
     pub fn label(self) -> &'static str {
         match self {
             Mode::Usb => "USB/Wi-Fi",
             Mode::Jack => "Jack",
             Mode::Bluetooth => "Bluetooth",
+            Mode::Off => "Off",
         }
     }
 
@@ -64,6 +67,14 @@ fn describe(e: Retained<NSError>) -> String {
     e.localizedDescription().to_string()
 }
 
+/// Lets other apps have the sound again, once nothing of ours runs.
+pub fn release_session() {
+    // SAFETY: plain call. It fails if the session is still in use, which is fine.
+    unsafe {
+        let _ = AVAudioSession::sharedInstance().setActive_error(false);
+    }
+}
+
 /// Configures the session for `mode` and starts the engine. In USB mode,
 /// captured samples go to `usb_out` as i16; otherwise the mic is monitored
 /// straight to the current output route.
@@ -82,7 +93,7 @@ pub fn start(mode: Mode, usb_out: Option<Producer<i16>>) -> Result<Running, Stri
             // A plugged-in jack becomes the output route automatically; with
             // nothing plugged in, PlayAndRecord uses the quiet earpiece, so
             // there is no feedback loop through the loudspeaker.
-            Mode::Jack | Mode::Usb => AVAudioSessionCategoryOptions::empty(),
+            Mode::Jack | Mode::Usb | Mode::Off => AVAudioSessionCategoryOptions::empty(),
         };
         session
             .setCategory_mode_options_error(
@@ -122,6 +133,7 @@ pub fn start(mode: Mode, usb_out: Option<Producer<i16>>) -> Result<Running, Stri
                 engine.connect_to_format(&input, &sink, Some(&format));
             }
             (Mode::Usb, None) => unreachable!("USB mode needs a sample queue"),
+            (Mode::Off, _) => unreachable!("nothing to start"),
             (Mode::Jack | Mode::Bluetooth, _) => {
                 engine.connect_to_format(&input, &engine.mainMixerNode(), Some(&format));
             }

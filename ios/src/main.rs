@@ -4,11 +4,18 @@
 //!   to the Linux daemon (also reachable over Wi-Fi).
 //! - Jack: mic → headphone output → cable → PC line-in.
 //! - Bluetooth: mic → A2DP output → PC acting as a Bluetooth speaker.
+//!
+//! Next to any of these, the camera: H.264 → TCP server on port 50506, tunnelled
+//! the same way, to the daemon's virtual webcam.
 
 #[cfg(target_os = "ios")]
 mod app;
 #[cfg(target_os = "ios")]
 mod audio;
+#[cfg(target_os = "ios")]
+mod camera;
+#[cfg(target_os = "ios")]
+mod panel;
 #[cfg(target_os = "ios")]
 mod server;
 

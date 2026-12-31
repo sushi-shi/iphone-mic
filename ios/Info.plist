@@ -50,12 +50,14 @@
 	<array>
 		<string>audio</string>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>With the Camera switch on, iPhone Mic sends the camera to your computer while an app there uses it.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>iPhone Mic sends the microphone to your computer.</string>
 	<!-- Wi-Fi mode (iOS 14+ local network privacy): the prompt text, and the
 	     Bonjour type the app advertises. -->
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>With "Allow Wi-Fi" on, your computer can find this phone and receive the microphone over the local network.</string>
+	<string>With "Allow Wi-Fi" on, your computer can find this phone and receive the microphone and the camera over the local network.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_iphonemic._tcp</string>

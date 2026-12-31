@@ -1,14 +1,17 @@
 # iphone-mic
 
-Use an iPhone as a Linux microphone. The phone app and the PC daemon are both
-Rust and build entirely on Linux, with no Mac and no paid developer account.
+Use an iPhone as a Linux microphone and webcam. The phone app and the PC daemon
+are both Rust and build entirely on Linux, with no Mac and no paid developer
+account.
 
 Plug the phone in, open the app, and PipeWire gets a microphone called
-**"iPhone Mic"** that any app can record from.
+**"iPhone Mic"** that any app can record from. Turn on **Camera** in the app and
+there is also a webcam called **"iPhone Camera"**.
 
-Tested over USB on an iPhone 13 mini with iOS 26.6.2. The app needs iOS 15 or
-later. Wi-Fi, Jack and Bluetooth modes exist but haven't been tested on a real
-phone yet.
+The microphone is tested over USB on an iPhone 13 mini with iOS 26.6.2. The app
+needs iOS 15 or later. The camera, and the Wi-Fi, Jack and Bluetooth modes,
+haven't been tested on a real phone yet; the camera's Linux side is tested in a
+VM against a fake phone.
 
 ## First-time setup
 
@@ -28,6 +31,12 @@ inputs.iphone-mic = {
 # ...in the system's modules:
 inputs.iphone-mic.nixosModules.default
 { services.iphone-mic.enable = true; }   # usbmuxd + the daemon as a user service
+```
+
+For the webcam, add this. It loads the `v4l2loopback` kernel module:
+
+```nix
+services.iphone-mic.camera.enable = true;   # 1280x720 at 30 fps; see .size and .fps
 ```
 
 Optionally, renew the app automatically (see [Keeping it working](#keeping-it-working)):
@@ -124,6 +133,34 @@ pw-play iphone-mic.wav
 
 The daemon reconnects by itself when you replug the cable or reopen the app.
 
+### Camera
+
+1. Turn on **Camera** in the app and allow it. The app has to stay open on the
+   screen, because iOS gives no camera to apps in the background. **Dim screen**
+   turns the picture black while it keeps filming; tap to bring it back.
+2. In any app, pick **iPhone Camera**.
+
+The phone films only while an app on the PC has the camera open, and stops a few
+seconds after. When there is no picture, the webcam shows a card that says why
+(phone not plugged in, app in the background, and so on).
+
+Pick the lens, light and focus on the phone, or from the PC while the camera is
+in use:
+
+```sh
+iphone-mic camera                                  # what it's doing now
+iphone-mic camera --lens front                     # front, wide, ultrawide, tele
+iphone-mic camera --zoom 2 --torch on --focus-lock on
+```
+
+With two phones, one can be the microphone and the other the camera: attach both,
+and choose **Off** for the microphone on the one that films. The PC uses
+whichever phone offers each.
+
+Tap the preview to focus on something; **Lock focus** then holds focus, exposure
+and colour. The picture follows the way you hold the phone; upright, it gets
+black bars at the sides.
+
 ## Keeping it working
 
 | When | What | How |
@@ -147,6 +184,9 @@ week. Renewing iPhoneMic reuses its app ID, so it doesn't count against the 10.
 | No "iPhone Mic" in `wpctl status` | The daemon isn't running: `systemctl --user status iphone-mic`. |
 | Daemon log says "connection refused: is the iphone-mic app running" | Open the app on the phone. |
 | Daemon log says "no iPhone on USB" | Check the cable, run `idevicepair validate`, and check `systemctl status usbmuxd`. |
+| Daemon log says "usbmuxd isn't answering" | It's stuck: `sudo systemctl restart usbmuxd`. |
+| No "iPhone Camera" in apps | Check that `services.iphone-mic.camera.enable` is on, and that `lsmod \| grep v4l2loopback` finds the module; after enabling it, reboot or run `sudo modprobe v4l2loopback`. |
+| The webcam only shows a card with text | The text says what to do. |
 | App won't open, or says "Untrusted Developer" | It expired (renew it) or isn't trusted (step 6.2). |
 | Level in the app doesn't react to your voice | Check Voice Memos works, so the mic itself is fine, then reinstall the app. |
 | Recording is only background hiss | You may be recording from the wrong device. `pw-record --target "iPhone Mic"` does **not** match, because PipeWire wants the node *name*, and it silently falls back to your default input. Use `--target iphone_mic`, or `just record`. |
@@ -170,6 +210,7 @@ USB and Wi-Fi are one mode in the app ("USB/Wi-Fi"):
   over Bonjour. Anyone on that network can then connect, so leave it off on
   untrusted networks.
 - The daemon always prefers USB when the phone is plugged in.
+- The same switch covers the camera.
 - `iphone-mic --tcp <phone-ip>:50505` skips discovery.
 
 Mode notes:
@@ -190,6 +231,7 @@ Mode notes:
 nix develop
 just check      # tests + clippy (daemon, and the iOS app type-checked)
 just demo       # fake phone + daemon; `just record` then plays a 440 Hz tone
+just test-camera  # the webcam end to end in a NixOS VM (needs KVM)
 # Wi-Fi path: fake-phone --mdns "Test iPhone"  +  iphone-mic --wifi
 just run        # the daemon in the foreground (stop the user service first)
 just ipa        # unsigned _build/iPhoneMic.ipa only
@@ -198,17 +240,25 @@ just logs       # the app's log on the phone
 
 ### Layout
 
-- `crates/protocol`: wire format (12-byte header, then s16le mono PCM).
+- `crates/protocol`: wire formats. `lib.rs`: the microphone (12-byte header, then
+  s16le mono PCM). `video.rs`: the camera (messages both ways, H.264 pictures).
 - `daemon/`: Linux daemon (`iphone-mic`) plus `fake-phone`, a stand-in for the app.
   - `usbmux.rs`: minimal usbmuxd client (no `iproxy` needed).
   - `discovery.rs`: mDNS browser for Wi-Fi.
   - `jitter.rs`: ring buffer, drift-tracking resampler, glitch counters.
   - `output.rs`: the PipeWire `Audio/Source` node.
-- `ios/`: the app (objc2 + AVAudioEngine + UIKit, no Swift/Xcode).
+  - `link.rs`: reaches the phone over USB, Wi-Fi or TCP, for both streams.
+  - `camera/`: the webcam: `mod.rs` (when to film, reconnecting), `decode.rs`
+    (GStreamer), `card.rs` (the text cards), `v4l2.rs` (the virtual device).
+  - `control.rs`: `iphone-mic camera ...` talking to the running daemon.
+- `ios/`: the app (objc2 + AVAudioEngine + AVFoundation + UIKit, no Swift/Xcode).
   - `audio.rs`: session and engine per mode.
   - `server.rs`: TCP stream.
   - `app.rs`: UI, level meter and interruption handling.
-- `nix/`: daemon and `plumesign` packages, NixOS module.
+  - `panel.rs`: the camera's part of the UI.
+  - `camera/`: `mod.rs` (the capture session), `encoder.rs` (VideoToolbox),
+    `hub.rs` (what the threads share), `server.rs` (TCP stream).
+- `nix/`: daemon and `plumesign` packages, NixOS module, VM test.
 - `tools/`: SDK extraction, IPA bundling, usbmuxd device-ID lookup.
 
 ### Design notes
@@ -220,6 +270,13 @@ just logs       # the app's log on the phone
 - Clock drift between phone and PC is absorbed by a ±0.5% adaptive resampler.
   It was tested at 2000 ppm with no dropouts; a real phone's clock is
   typically off by under 100 ppm.
+- The camera has a TCP port of its own (50506), open only while its switch is on.
+  When the link is slow the phone skips pictures *before* encoding them, so the
+  stream never breaks and delay doesn't build up.
+- The daemon learns from v4l2loopback whether an app has the webcam open, and
+  connects to the phone's camera only then.
+- `usbmuxd` can hang: it accepts connections and never answers. Everything that
+  talks to it has a timeout, so that this shows up as an error.
 - plumesign's `--udid` flag actually takes usbmuxd's numeric device ID, which
   changes on every reconnect. `just install` looks it up with
   `tools/usbmux-id.py`.

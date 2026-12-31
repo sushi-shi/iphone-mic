@@ -23,3 +23,7 @@ pipewire = { version = "0.10", features = ["v0_3_49"] }
 plist = "1"
 rtrb = "0.4"
 serde = { version = "1", features = ["derive"] }
+gstreamer = "0.25"
+gstreamer-app = { version = "0.25", features = ["v1_20"] }
+gstreamer-video = "0.25"
+libc = "0.2"

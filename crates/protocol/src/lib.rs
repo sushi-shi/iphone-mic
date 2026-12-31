@@ -1,10 +1,14 @@
-//! Wire format between the iPhone app (server) and the Linux daemon (client).
+//! Wire formats between the iPhone app (server) and the Linux daemon (client).
+//! This file is the microphone; the camera is in [`video`].
 //!
 //! The phone listens on [`DEFAULT_PORT`]. usbmuxd tunnels a host connection to
 //! that port over the Lightning cable, and the same socket also works over Wi-Fi.
 //! With Wi-Fi allowed, the phone also listens on its LAN address and advertises
-//! itself as [`MDNS_SERVICE_TYPE`]. On accept, the phone sends one [`StreamHeader`], then an endless stream of
+//! itself as [`MDNS_SERVICE_TYPE`]. On accept, the phone sends one
+//! [`StreamHeader`], then an endless stream of
 //! interleaved signed 16-bit little-endian PCM frames. Nothing flows back.
+
+pub mod video;
 
 pub const MAGIC: [u8; 4] = *b"IPMC";
 pub const VERSION: u8 = 1;

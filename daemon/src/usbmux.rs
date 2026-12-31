@@ -6,10 +6,26 @@ use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
+use std::time::Duration;
 
 const DEFAULT_SOCKET: &str = "/var/run/usbmuxd";
 const MSG_PLIST: u32 = 8;
 const HEADER_LEN: usize = 16;
+/// usbmuxd answers at once. It has been seen to accept and then say nothing,
+/// which must not hang us.
+const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Nothing on the phone listens on the port.
+#[derive(Debug)]
+pub struct Refused;
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("connection refused")
+    }
+}
+
+impl std::error::Error for Refused {}
 
 #[derive(Debug, Clone)]
 pub struct Device {
@@ -28,8 +44,11 @@ fn socket_path() -> String {
 
 fn open() -> Result<UnixStream> {
     let path = socket_path();
-    UnixStream::connect(&path)
-        .with_context(|| format!("connecting to usbmuxd at {path} (is services.usbmuxd enabled?)"))
+    let sock = UnixStream::connect(&path)
+        .with_context(|| format!("connecting to usbmuxd at {path} (is services.usbmuxd enabled?)"))?;
+    sock.set_read_timeout(Some(REPLY_TIMEOUT))?;
+    sock.set_write_timeout(Some(REPLY_TIMEOUT))?;
+    Ok(sock)
 }
 
 fn send<T: Serialize>(sock: &mut UnixStream, tag: u32, body: &T) -> Result<()> {
@@ -47,7 +66,8 @@ fn send<T: Serialize>(sock: &mut UnixStream, tag: u32, body: &T) -> Result<()> {
 
 fn recv(sock: &mut UnixStream) -> Result<plist::Dictionary> {
     let mut header = [0u8; HEADER_LEN];
-    sock.read_exact(&mut header)?;
+    sock.read_exact(&mut header)
+        .context("usbmuxd isn't answering (try `sudo systemctl restart usbmuxd`)")?;
     let len = u32::from_le_bytes(header[0..4].try_into().unwrap()) as usize;
     let kind = u32::from_le_bytes(header[8..12].try_into().unwrap());
     if kind != MSG_PLIST || len < HEADER_LEN {
@@ -122,7 +142,8 @@ pub fn list_devices() -> Result<Vec<Device>> {
 }
 
 /// Opens a tunnel to `port` on the device. On success the returned socket is a
-/// raw byte pipe to whatever accepted on the phone.
+/// raw byte pipe to whatever accepted on the phone. Fails with [`Refused`] if
+/// nothing did.
 pub fn connect(device: &Device, port: u16) -> Result<UnixStream> {
     let mut sock = open()?;
     let mut req = Request::new("Connect");
@@ -138,7 +159,7 @@ pub fn connect(device: &Device, port: u16) -> Result<UnixStream> {
     match code {
         0 => Ok(sock),
         2 => bail!("device {} is gone", device.serial),
-        3 => bail!("connection refused: is the iphone-mic app running on the phone?"),
+        3 => Err(Refused.into()),
         n => bail!("usbmuxd Connect failed with code {n}"),
     }
 }

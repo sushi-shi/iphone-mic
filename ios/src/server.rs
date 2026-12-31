@@ -20,6 +20,9 @@ pub struct Feed {
 
 pub enum Control {
     Feed(Feed),
+    /// The microphone isn't streamed any more: refuse connections, so that the
+    /// daemon can look for it on another phone.
+    Stop,
     /// Allow connections from the LAN (true) or only through USB (false).
     Wifi(bool),
 }
@@ -54,7 +57,9 @@ pub fn spawn(control: Receiver<Control>, wifi: bool, status: Arc<Status>) {
     std::thread::Builder::new()
         .name("server".into())
         .spawn(move || {
-            let mut listener = bind(wifi, &status);
+            // Bound only while there is something to stream.
+            let mut listener: Option<TcpListener> = None;
+            let mut wifi = wifi;
             let mut feed: Option<Feed> = None;
             let mut client: Option<TcpStream> = None;
             let mut buf = Vec::with_capacity(8192);
@@ -66,12 +71,24 @@ pub fn spawn(control: Receiver<Control>, wifi: bool, status: Arc<Status>) {
                         Ok(Control::Feed(f)) => {
                             feed = Some(f);
                             client = None;
+                            if listener.is_none() {
+                                listener = bind(wifi, &status);
+                            }
                         }
                         // Rebinding also drops a Wi-Fi client when Wi-Fi gets disallowed.
                         Ok(Control::Wifi(on)) => {
+                            wifi = on;
                             client = None;
                             drop(listener.take()); // release the port before rebinding
-                            listener = bind(on, &status);
+                            if feed.is_some() {
+                                listener = bind(wifi, &status);
+                            }
+                        }
+                        Ok(Control::Stop) => {
+                            feed = None;
+                            client = None;
+                            listener = None;
+                            status.listening.store(false, Ordering::Relaxed);
                         }
                         Err(TryRecvError::Empty) => break,
                         Err(TryRecvError::Disconnected) => return,

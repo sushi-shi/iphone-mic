@@ -40,9 +40,13 @@ let
         echo "no IPA at $ipa: run 'just install' in the iphone-mic checkout once" >&2
         exit 1
       fi
-      if ! device=$(python3 ${self}/tools/usbmux-id.py 2>/dev/null); then
+      found=0
+      device=$(python3 ${self}/tools/usbmux-id.py) || found=$?
+      if [ "$found" -eq 3 ]; then
         echo "phone not plugged in; will try again later"
         exit 0
+      elif [ "$found" -ne 0 ]; then
+        exit "$found" # usbmuxd is missing or stuck, as printed above
       fi
       echo "renewing the app (reinstalling closes it on the phone; reopen it)"
       plumesign sign -p "$ipa" --apple-id --register-and-install --udid "$device"
@@ -53,7 +57,7 @@ let
 in
 {
   options.services.iphone-mic = {
-    enable = lib.mkEnableOption "the iPhone-as-microphone daemon (USB mode), exposing an \"iPhone Mic\" PipeWire source";
+    enable = lib.mkEnableOption "the iPhone-as-microphone daemon, exposing an \"iPhone Mic\" PipeWire source";
 
     package = lib.mkOption {
       type = lib.types.package;
@@ -65,6 +69,40 @@ in
       type = lib.types.ints.between 5 1000;
       default = 40;
       description = "Audio buffered against network jitter. Lower means less delay but more risk of dropouts.";
+    };
+
+    camera = {
+      enable = lib.mkEnableOption ''
+        the phone's camera as a webcam called "iPhone Camera". Loads the
+        v4l2loopback kernel module, whose virtual device any app can use. The
+        phone only films while an app has that camera open and the Camera switch
+        in the phone app is on'';
+
+      size = lib.mkOption {
+        type = lib.types.strMatching "[0-9]+x[0-9]+";
+        default = "1280x720";
+        example = "1920x1080";
+        description = "Size of the picture.";
+      };
+
+      fps = lib.mkOption {
+        type = lib.types.ints.between 1 60;
+        default = 30;
+        description = "Frames per second.";
+      };
+
+      deviceNumber = lib.mkOption {
+        type = lib.types.ints.between 0 63;
+        default = 50;
+        description = "The N of `/dev/videoN`; high, to stay clear of real webcams.";
+      };
+    };
+
+    extraArgs = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      example = [ "--camera-kbps=20000" ];
+      description = "More arguments for the daemon, see `iphone-mic --help`.";
     };
 
     wifi.enable = lib.mkEnableOption ''
@@ -122,6 +160,12 @@ in
                 (toString cfg.latencyMs)
               ]
               ++ lib.optional cfg.wifi.enable "--wifi"
+              ++ lib.optionals cfg.camera.enable [
+                "--camera"
+                "--camera-size=${cfg.camera.size}"
+                "--camera-fps=${toString cfg.camera.fps}"
+              ]
+              ++ cfg.extraArgs
             );
             Restart = "on-failure";
             RestartSec = 2;
@@ -136,6 +180,9 @@ in
           serviceConfig = {
             Type = "oneshot";
             ExecStart = lib.getExe renewScript;
+            # A oneshot has no time limit by default, and a stuck run would block
+            # every later one.
+            TimeoutStartSec = "15min";
           };
         };
         systemd.user.timers.iphone-mic-renew = {
@@ -146,6 +193,16 @@ in
             RandomizedDelaySec = "5m";
           };
         };
+      })
+
+      (lib.mkIf cfg.camera.enable {
+        boot.extraModulePackages = [ config.boot.kernelPackages.v4l2loopback ];
+        boot.kernelModules = [ "v4l2loopback" ];
+        # exclusive_caps: browsers skip devices that claim to be outputs too.
+        # The daemon finds the device by this label.
+        boot.extraModprobeConfig = ''
+          options v4l2loopback devices=1 video_nr=${toString cfg.camera.deviceNumber} card_label="iPhone Camera" exclusive_caps=1
+        '';
       })
 
       (lib.mkIf cfg.wifi.enable {

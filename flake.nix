@@ -23,6 +23,13 @@
         "aarch64-linux"
       ];
       forAllSystems = nixpkgs.lib.genAttrs systems;
+      # What the camera needs: core, app/convert/text elements, and the H.264 decoder.
+      gstPlugins =
+        pkgs: with pkgs.gst_all_1; [
+          gstreamer
+          gst-plugins-base
+          gst-libav
+        ];
       pkgsFor =
         system:
         import nixpkgs {
@@ -45,6 +52,13 @@
 
       nixosModules.default = import ./nix/module.nix self;
 
+      checks = forAllSystems (system: {
+        camera = import ./nix/test.nix {
+          pkgs = pkgsFor system;
+          inherit self;
+        };
+      });
+
       devShells = forAllSystems (
         system:
         let
@@ -64,6 +78,8 @@
               pkg-config
               pipewire # libpipewire for the daemon
               rustPlatform.bindgenHook # libclang + libc headers for pipewire-sys
+              gst_all_1.gstreamer.dev # headers and pkg-config for the camera
+              gst_all_1.gst-plugins-base.dev
               # iOS: linked by rust-lld (ships with the toolchain) against an
               # iPhoneOS.sdk from Xcode, which nixpkgs can't ship; see README.
               xar
@@ -88,6 +104,10 @@
             CARGO_TARGET_AARCH64_APPLE_IOS_LINKER = "rust-lld";
             IPHONEOS_DEPLOYMENT_TARGET = "15.0";
             RUST_BACKTRACE = "1";
+            # -ugly only for fake-phone, which has to encode.
+            GST_PLUGIN_SYSTEM_PATH_1_0 = pkgs.lib.makeSearchPathOutput "lib" "lib/gstreamer-1.0" (
+              gstPlugins pkgs ++ [ pkgs.gst_all_1.gst-plugins-ugly ]
+            );
 
             shellHook = ''
               export IPHONE_MIC_ROOT=$PWD

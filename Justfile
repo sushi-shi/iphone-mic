@@ -20,6 +20,13 @@ demo:
       ./target/release/fake-phone & \
       sleep 0.5; ./target/release/iphone-mic --tcp 127.0.0.1:50505
 
+# The webcam end to end in a NixOS VM, with a fake phone. Needs KVM, but not that
+# Nix's sandbox may use it (then `nix build .#checks.<system>.camera` works too).
+test-camera:
+    nix build .#checks.$(nix eval --raw --impure --expr builtins.currentSystem).camera.driver -o _build/camera-test
+    mkdir -p _build/camera-test-out
+    ./_build/camera-test/bin/nixos-test-driver -o _build/camera-test-out
+
 # Record from the phone to a WAV file and report its level and any stalls.
 record file="iphone-mic.wav" seconds="10":
     python3 tools/record.py {{quote(file)}} {{seconds}}

@@ -1,28 +1,32 @@
 //! Linux side of iphone-mic: finds the phone (over USB via usbmuxd, on Wi-Fi
 //! via mDNS, or at an explicit TCP address), receives its PCM stream, and
-//! exposes it as a PipeWire microphone.
+//! exposes it as a PipeWire microphone. With `--camera` it does the same for
+//! the phone's camera, as a V4L2 webcam.
 
+mod camera;
+mod control;
 mod discovery;
 mod jitter;
+mod link;
 mod output;
 mod usbmux;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result};
 use clap::Parser;
+use iphone_mic_protocol::video::{Config, VIDEO_PORT};
 use iphone_mic_protocol::{StreamHeader, BYTES_PER_SAMPLE, DEFAULT_PORT, HEADER_LEN};
+use link::{Link, Service, Sources};
 use std::io::Read;
-use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// The phone sends continuously, so this much silence means the link is dead
-/// (e.g. the phone walked out of Wi-Fi range without closing the socket).
-const READ_TIMEOUT: Duration = Duration::from_secs(3);
-
 #[derive(Parser)]
 #[command(version, about)]
 struct Args {
+    #[command(subcommand)]
+    command: Option<Command>,
     /// Connect to this host:port instead of discovering the phone (or to `fake-phone`).
     #[arg(long)]
     tcp: Option<String>,
@@ -46,42 +50,84 @@ struct Args {
     node_name: String,
     #[arg(long, default_value = "iPhone Mic")]
     description: String,
+    /// Also offer the phone's camera as a webcam, through a v4l2loopback device.
+    #[arg(long)]
+    camera: bool,
+    /// The v4l2loopback device to use, if not the one labelled "iPhone Camera".
+    #[arg(long, requires = "camera")]
+    camera_device: Option<PathBuf>,
+    /// Size of the webcam's picture.
+    #[arg(long, default_value = "1280x720", value_parser = parse_size)]
+    camera_size: (u16, u16),
+    #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u8).range(1..=60))]
+    camera_fps: u8,
+    /// H.264 bitrate from the phone in kbit/s; picked from size and rate if not given.
+    #[arg(long)]
+    camera_kbps: Option<u32>,
+    /// Port the phone app's camera listens on.
+    #[arg(long, default_value_t = VIDEO_PORT)]
+    camera_port: u16,
 }
 
-struct Sources {
-    tcp: Option<String>,
-    discovery: Option<discovery::Discovery>,
-    port: u16,
-    serial: Option<String>,
-    usb_latency_ms: u32,
-    wifi_latency_ms: u32,
+#[derive(clap::Subcommand)]
+enum Command {
+    /// Show or change the camera's lens, zoom, torch and focus while it's in use.
+    Camera(control::CameraArgs),
 }
 
-struct Link {
-    name: String,
-    stream: Box<dyn Read + Send>,
-    latency_ms: u32,
+fn parse_size(s: &str) -> Result<(u16, u16), String> {
+    s.split_once('x')
+        .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
+        .ok_or_else(|| "expected WIDTHxHEIGHT, like 1280x720".into())
+}
+
+/// 0.2 bits per pixel: 5.5 Mbit/s at 720p30, 12 Mbit/s at 1080p30. A cable
+/// carries far more, so this favours quality over what a web call would use.
+fn default_kbps((width, height): (u16, u16), fps: u8) -> u32 {
+    (width as u32 * height as u32 / 1000 * fps as u32 / 5).max(500)
+}
+
+/// Audio cushion per kind of link.
+#[derive(Clone, Copy)]
+struct Latency {
+    usb_ms: u32,
+    network_ms: u32,
 }
 
 fn main() -> Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let args = Args::parse();
+    if let Some(Command::Camera(camera)) = &args.command {
+        return control::run_client(camera);
+    }
 
     let (sessions_tx, sessions_rx) = std::sync::mpsc::channel();
     let stats = Arc::new(jitter::Stats::default());
     let resampler = jitter::Resampler::new(sessions_rx, output::RATE, stats.clone());
 
-    let sources = Sources {
+    let latency = Latency { usb_ms: args.latency_ms, network_ms: args.wifi_latency_ms };
+    let sources = Arc::new(Sources {
         discovery: if args.wifi { Some(discovery::Discovery::start()?) } else { None },
         tcp: args.tcp,
         port: args.port,
+        camera_port: args.camera_port,
         serial: args.serial,
-        usb_latency_ms: args.latency_ms,
-        wifi_latency_ms: args.wifi_latency_ms,
-    };
+    });
+    if args.camera {
+        let (width, height) = args.camera_size;
+        let kbps =
+            args.camera_kbps.unwrap_or_else(|| default_kbps(args.camera_size, args.camera_fps));
+        let config = Config { width, height, fps: args.camera_fps, kbps };
+        anyhow::ensure!(config.is_sane(), "unusable camera format {config:?}");
+        let options = camera::Options { device: args.camera_device, config };
+        // The microphone is worth having even if the camera can't start.
+        if let Err(e) = camera::spawn(sources.clone(), options).and_then(control::serve) {
+            log::error!("camera: {e:#}");
+        }
+    }
     std::thread::Builder::new()
         .name("network".into())
-        .spawn(move || network_loop(sources, sessions_tx, stats))?;
+        .spawn(move || network_loop(&sources, latency, sessions_tx, stats))?;
 
     output::run(
         &output::Config { node_name: args.node_name, description: args.description },
@@ -90,10 +136,18 @@ fn main() -> Result<()> {
 }
 
 /// Forever: find the phone, stream from it until the connection drops, retry.
-fn network_loop(sources: Sources, sessions: Sender<jitter::Session>, stats: Arc<jitter::Stats>) {
+fn network_loop(
+    sources: &Sources,
+    latency: Latency,
+    sessions: Sender<jitter::Session>,
+    stats: Arc<jitter::Stats>,
+) {
     let mut last_error = String::new();
     loop {
-        let result = connect(&sources).and_then(|link| receive(link, &sessions, &stats));
+        let result = sources.connect(Service::Mic).and_then(|link| {
+            let ms = if link.usb { latency.usb_ms } else { latency.network_ms };
+            receive(link, ms, &sessions, &stats)
+        });
         match result {
             Ok(()) => last_error.clear(),
             Err(e) => {
@@ -109,58 +163,13 @@ fn network_loop(sources: Sources, sessions: Sender<jitter::Session>, stats: Arc<
     }
 }
 
-fn tcp_link(name: String, addr: SocketAddr, latency_ms: u32) -> Result<Link> {
-    let s = TcpStream::connect_timeout(&addr, Duration::from_secs(3))
-        .with_context(|| format!("connecting to {name} at {addr}"))?;
-    s.set_nodelay(true)?;
-    s.set_read_timeout(Some(READ_TIMEOUT))?;
-    Ok(Link { name, stream: Box::new(s), latency_ms })
-}
-
-/// Explicit address first, then USB, then Wi-Fi.
-fn connect(src: &Sources) -> Result<Link> {
-    if let Some(addr) = &src.tcp {
-        let resolved = addr
-            .to_socket_addrs()
-            .with_context(|| format!("resolving {addr}"))?
-            .next()
-            .with_context(|| format!("{addr} has no address"))?;
-        return tcp_link(addr.clone(), resolved, src.wifi_latency_ms);
-    }
-
-    let usb = usbmux::list_devices().and_then(|devices| {
-        let device = devices
-            .iter()
-            .filter(|d| d.connection == "USB")
-            .find(|d| src.serial.as_deref().is_none_or(|s| d.serial == s))
-            .context("no iPhone on USB")?;
-        let s = usbmux::connect(device, src.port)?;
-        s.set_read_timeout(Some(READ_TIMEOUT))?;
-        Ok(Link {
-            name: format!("iPhone {} (USB)", device.serial),
-            stream: Box::new(s),
-            latency_ms: src.usb_latency_ms,
-        })
-    });
-    let usb_error = match usb {
-        Ok(link) => return Ok(link),
-        Err(e) => e,
-    };
-
-    let Some(discovery) = &src.discovery else {
-        return Err(usb_error.context("waiting for an iPhone on USB"));
-    };
-    for (name, addr) in discovery.phones() {
-        match tcp_link(format!("{name} (Wi-Fi)"), addr, src.wifi_latency_ms) {
-            Ok(link) => return Ok(link),
-            Err(e) => log::debug!("{e:#}"),
-        }
-    }
-    bail!("waiting for an iPhone on USB ({usb_error:#}) or Wi-Fi (none found)")
-}
-
-fn receive(link: Link, sessions: &Sender<jitter::Session>, stats: &jitter::Stats) -> Result<()> {
-    let Link { name, mut stream, latency_ms } = link;
+fn receive(
+    link: Link,
+    latency_ms: u32,
+    sessions: &Sender<jitter::Session>,
+    stats: &jitter::Stats,
+) -> Result<()> {
+    let Link { name, socket: mut stream, .. } = link;
     let name = name.as_str();
     let mut header = [0u8; HEADER_LEN];
     stream.read_exact(&mut header).context("reading stream header")?;

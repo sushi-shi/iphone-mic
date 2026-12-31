@@ -8,15 +8,15 @@
   autoPatchelfHook,
 }:
 let
-  version = "2.7.2";
+  version = "2.7.3";
   sources = {
     x86_64-linux = {
       arch = "x86_64";
-      hash = "sha256-2qpvKWJHpQHImd5hZ+vPGwOrKkyNPKPsbsTCdhNwGqI=";
+      hash = "sha256-19Yx0E/YC/E0/vmnxx9wTprpLz2PfkiV8Q3kI2rNwXc=";
     };
     aarch64-linux = {
       arch = "aarch64";
-      hash = "sha256-/e2LLi9ImJRQcjMTOKBN+X40UIirxtu1+rXAKMC1hqM=";
+      hash = "sha256-YuYuqV8zbRRalgpmFiVs80x+gPj8uRdRoF3/U+JIXYg=";
     };
   };
   src = sources.${stdenv.hostPlatform.system};

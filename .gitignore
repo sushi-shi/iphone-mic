@@ -3,3 +3,5 @@
 /_build
 /_sdk
 *.ipa
+/.pass
+/_notes/
