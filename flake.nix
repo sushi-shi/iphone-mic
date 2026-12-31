@@ -42,9 +42,20 @@
         system:
         let
           pkgs = pkgsFor system;
+          # Build the daemon with rust-overlay's current stable, not nixpkgs'
+          # rustc, so the gstreamer crates' MSRV (kstring needs 1.96+) doesn't
+          # tie the build to whatever rust the host system's nixpkgs ships.
+          rustPlatform =
+            pkgs.makeRustPlatform {
+              cargo = pkgs.rust-bin.stable.latest.minimal;
+              rustc = pkgs.rust-bin.stable.latest.minimal;
+            }
+            // {
+              inherit (pkgs.rustPlatform) bindgenHook;
+            };
         in
         rec {
-          iphone-mic-daemon = pkgs.callPackage ./nix/daemon.nix { };
+          iphone-mic-daemon = pkgs.callPackage ./nix/daemon.nix { inherit rustPlatform; };
           plumesign = pkgs.callPackage ./nix/plumesign.nix { };
           default = iphone-mic-daemon;
         }
